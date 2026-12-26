@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Core surfaces -->
+    <color name="rn_bg">#080C14</color>
+    <color name="rn_bg_glow">#12223A</color>
+    <color name="rn_surface">#111827</color>
+    <color name="rn_surface_elevated">#162032</color>
+    <color name="rn_input_bg">#0B111E</color>
+    <color name="rn_log_bg">#060A11</color>
+
+    <!-- Borders / strokes -->
+    <color name="rn_stroke">#1E293B</color>
+    <color name="rn_stroke_strong">#2D3F5B</color>
+    <color name="rn_stroke_accent">#4D38BDF8</color>
+
+    <!-- Accents -->
+    <color name="rn_accent">#38BDF8</color>
+    <color name="rn_accent_mid">#0EA5E9</color>
+    <color name="rn_accent_deep">#0284C7</color>
+    <color name="rn_accent_pressed">#0369A1</color>
+    <color name="rn_accent_soft">#1F38BDF8</color>
+
+    <!-- Semantic status -->
+    <color name="rn_success">#22C55E</color>
+    <color name="rn_success_soft">#1F22C55E</color>
+    <color name="rn_warning">#F59E0B</color>
+    <color name="rn_warning_soft">#1FF59E0B</color>
+    <color name="rn_danger">#EF4444</color>
+    <color name="rn_danger_soft">#1FEF4444</color>
+    <color name="rn_danger_stroke">#55EF4444</color>
+
+    <!-- Text -->
+    <color name="rn_text_primary">#F8FAFC</color>
+    <color name="rn_text_secondary">#94A3B8</color>
+    <color name="rn_text_muted">#64748B</color>
+    <color name="rn_text_on_accent">#FFFFFF</color>
+</resources>

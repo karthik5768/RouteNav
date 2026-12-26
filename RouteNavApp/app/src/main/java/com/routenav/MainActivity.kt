@@ -1,0 +1,338 @@
+package com.routenav
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+
+    private lateinit var tokenEt: EditText
+    private lateinit var destEt: EditText
+    private lateinit var stBle: TextView
+    private lateinit var stGps: TextView
+    private lateinit var stRoute: TextView
+    private lateinit var stNext: TextView
+    private lateinit var stOff: TextView
+    private lateinit var logTv: TextView
+
+    private var pendingDest: LatLon? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+        val prefs = getSharedPreferences("routenav", MODE_PRIVATE)
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        fun label(text: String): TextView = TextView(this).apply {
+            this.text = text
+            textSize = 13f
+            alpha = 0.7f
+            setPadding(0, dp(12), 0, dp(2))
+        }
+        fun line(): TextView = TextView(this).apply {
+            textSize = 15f
+            setPadding(0, dp(3), 0, dp(3))
+        }
+
+        col.addView(TextView(this).apply {
+            text = "RouteNav"
+            textSize = 22f
+        })
+
+        col.addView(label("Mapbox access token (public, starts with pk.)"))
+        tokenEt = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString("token", ""))
+            hint = "pk...."
+        }
+        col.addView(tokenEt)
+
+        col.addView(label("Destination: latitude, longitude, or a Google Maps link"))
+        destEt = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setText(prefs.getString("dest", ""))
+            hint = "18.5204, 73.8567"
+        }
+        col.addView(destEt)
+        col.addView(TextView(this).apply {
+            text = "Tip: in Google Maps open a place, tap Share, and choose RouteNav."
+            textSize = 12f
+            alpha = 0.7f
+        })
+
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.addView(Button(this).apply {
+            text = "Start"
+            setOnClickListener { onStartClicked() }
+        })
+        buttons.addView(Button(this).apply {
+            text = "Stop"
+            setOnClickListener { stopNav() }
+        })
+        col.addView(buttons)
+
+        col.addView(label("Display"))
+        fun option(title: String, key: String): Switch = Switch(this).apply {
+            text = title
+            textSize = 15f
+            isChecked = prefs.getBoolean(key, false)
+            setPadding(0, dp(6), 0, dp(6))
+            // The running service watches these settings and sends the change to the display straight away.
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(key, on).apply() }
+        }
+        val styleGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val styleNames = listOf("Dark", "Light", "GTA", "Radar")
+        for ((i, name) in styleNames.withIndex()) {
+            styleGroup.addView(RadioButton(this).apply {
+                id = 100 + i
+                text = name
+            })
+        }
+        styleGroup.check(100 + prefs.getInt("style", 0).coerceIn(0, 3))
+        styleGroup.setOnCheckedChangeListener { _, id -> prefs.edit().putInt("style", id - 100).apply() }
+        col.addView(styleGroup)
+        col.addView(option("Background tiles (parks, water, buildings)", "tiles"))
+        val tiltLabel = TextView(this).apply { setPadding(0, dp(8), 0, 0) }
+        val tiltBar = SeekBar(this).apply {
+            max = 100
+            progress = prefs.getInt("tiltLevel", 0).coerceIn(0, 100)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, value: Int, fromUser: Boolean) {
+                    tiltLabel.text = if (value == 0) "Tilt: off (flat top-down view)" else "Tilt: $value%  (more road ahead)"
+                    if (fromUser) prefs.edit().putInt("tiltLevel", value).apply()
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        tiltLabel.text = if (tiltBar.progress == 0) "Tilt: off (flat top-down view)" else "Tilt: ${tiltBar.progress}%  (more road ahead)"
+        col.addView(tiltLabel)
+        col.addView(tiltBar)
+
+        col.addView(label("Status"))
+        stBle = line()
+        stGps = line()
+        stRoute = line()
+        stNext = line()
+        stOff = line()
+        col.addView(stBle)
+        col.addView(stGps)
+        col.addView(stRoute)
+        col.addView(stNext)
+        col.addView(stOff)
+
+        col.addView(label("Log"))
+        logTv = TextView(this).apply {
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        col.addView(logTv)
+
+        setContentView(ScrollView(this).apply { addView(col) })
+        handleIntent(intent)
+        if (savedInstanceState == null && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 8)   // so the GPS can warm up before Start
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Status.listener = { refresh() }
+        refresh()
+        startWarmup()
+    }
+
+    override fun onPause() {
+        Status.listener = null
+        stopWarmup()
+        super.onPause()
+    }
+
+    // ---------------- GPS warm-up ----------------
+    // A cold GPS can take a minute to find satellites. Listening while this screen is open means the
+    // fix is usually ready by the time you tap Start. It stops when the screen closes.
+
+    private var warmLm: LocationManager? = null
+    private val warmListener = object : LocationListener {
+        override fun onLocationChanged(loc: Location) {
+            if (!NavService.running) {
+                Status.gps = "ready: +-${Math.round(loc.accuracy)} m  (GPS warm-up)"
+                Status.changed()
+            }
+        }
+
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun startWarmup() {
+        if (NavService.running || warmLm != null) return
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        val m = getSystemService(LOCATION_SERVICE) as LocationManager
+        try {
+            if (!m.isProviderEnabled(LocationManager.GPS_PROVIDER)) return
+            m.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, warmListener)
+            warmLm = m
+            Status.gps = "warming up GPS..."
+            Status.changed()
+        } catch (e: Exception) {
+            // no GPS available; Start will report it
+        }
+    }
+
+    private fun stopWarmup() {
+        try {
+            warmLm?.removeUpdates(warmListener)
+        } catch (e: Exception) {
+            // ignore
+        }
+        warmLm = null
+    }
+
+    private fun refresh() {
+        stBle.text = "ESP32: ${Status.ble}"
+        stGps.text = "GPS: ${Status.gps}"
+        stRoute.text = "Route: ${Status.route}"
+        stNext.text = "Next: ${Status.next}"
+        stOff.text = "Off route by: ${Status.off}"
+        logTv.text = Status.logText()
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
+    // ---------------- shared places ----------------
+
+    private fun handleIntent(i: Intent?) {
+        if (i == null) return
+        val text: String? = when (i.action) {
+            Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> i.dataString
+            else -> null
+        }
+        if (text.isNullOrBlank()) return
+        destEt.setText(text.trim())
+        toast("Destination filled in. Tap Start.")
+    }
+
+    // ---------------- start / stop ----------------
+
+    private fun onStartClicked() {
+        val token = tokenEt.text.toString().trim()
+        val text = destEt.text.toString().trim()
+        if (token.isEmpty()) {
+            toast("Enter your Mapbox token first")
+            return
+        }
+        getSharedPreferences("routenav", MODE_PRIVATE).edit()
+            .putString("token", token)
+            .putString("dest", text)
+            .apply()
+        toast("Reading destination...")
+        Thread {
+            val dest: LatLon? = try {
+                DestParser.resolve(text)
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                if (dest == null) {
+                    toast("Could not find a location in that. Use: latitude, longitude")
+                } else {
+                    pendingDest = dest
+                    ensurePermissionsThenLaunch()
+                }
+            }
+        }.start()
+    }
+
+    private fun neededPermissions(): List<String> {
+        val l = ArrayList<String>()
+        l.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 31) {
+            l.add(Manifest.permission.BLUETOOTH_SCAN)
+            l.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= 33) l.add(Manifest.permission.POST_NOTIFICATIONS)
+        return l
+    }
+
+    private fun missingPermissions(): List<String> =
+        neededPermissions().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+    private fun ensurePermissionsThenLaunch() {
+        val missing = missingPermissions()
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), 7)
+            return
+        }
+        launchService()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 7) return
+        // Notifications are optional; location and Bluetooth are not.
+        val blocking = missingPermissions().filter { it != Manifest.permission.POST_NOTIFICATIONS }
+        if (blocking.isEmpty()) {
+            launchService()
+        } else {
+            toast("Location and Bluetooth permission are needed")
+        }
+    }
+
+    private fun launchService() {
+        val d = pendingDest ?: return
+        stopWarmup()                // the service takes over the GPS
+        val lmgr = getSystemService(LOCATION_SERVICE) as LocationManager
+        if (!lmgr.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            toast("Turn on Location (GPS) in your phone settings")
+        }
+        val i = Intent(this, NavService::class.java)
+            .setAction(NavService.ACTION_START)
+            .putExtra(NavService.EX_LAT, d.lat)
+            .putExtra(NavService.EX_LON, d.lon)
+            .putExtra(NavService.EX_TOKEN, tokenEt.text.toString().trim())
+        startForegroundService(i)
+        toast("Started. You can leave this screen.")
+    }
+
+    private fun stopNav() {
+        startService(Intent(this, NavService::class.java).setAction(NavService.ACTION_STOP))
+    }
+}
