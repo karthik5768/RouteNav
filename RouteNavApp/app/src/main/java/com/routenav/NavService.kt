@@ -87,7 +87,7 @@ class NavService : Service(), LocationListener {
     // Must stay a field: SharedPreferences only keeps a weak reference to its listeners.
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            "style", "tiltLevel" -> sendSettings()
+            "style", "tiltLevel", "rpmRing", "rpmFull" -> sendSettings()
             "tiles" -> {
                 sendSettings()
                 roadCenter = null                 // send (or stop sending) the parks, water and buildings
@@ -356,7 +356,10 @@ class NavService : Service(), LocationListener {
 
     private fun sendSettings() {
         val p = prefs ?: return
-        ble?.sendControl(Pack.settings(p.getInt("style", 0), p.getInt("tiltLevel", 0), p.getBoolean("tiles", false)))
+        ble?.sendControl(Pack.settings(
+            p.getInt("style", 0), p.getInt("tiltLevel", 0), p.getBoolean("tiles", false),
+            p.getBoolean("rpmRing", false), p.getBoolean("rpmFull", false)
+        ))
     }
 
     // ---------------- background roads ----------------

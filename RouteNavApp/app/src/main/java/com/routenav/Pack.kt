@@ -28,9 +28,15 @@ object Pack {
 
     fun clear(): ByteArray = byteArrayOf(0x20)
 
-    /** Display options: style 0 dark, 1 light, 2 GTA, 3 radar; tilt 0..100 (0 = flat view); background tiles on or off. */
-    fun settings(style: Int, tilt: Int, tiles: Boolean): ByteArray =
-        byteArrayOf(0x40, style.coerceIn(0, 3).toByte(), tilt.coerceIn(0, 100).toByte(), (if (tiles) 1 else 0).toByte())
+    /**
+     * Display options: style 0 dark, 1 light, 2 GTA, 3 radar; tilt 0..100 (0 = flat view); background tiles on or off;
+     * rpmRing = RPM bar around the map (bit0), rpmFull = full analogue RPM dial with the next turn (bit1).
+     */
+    fun settings(style: Int, tilt: Int, tiles: Boolean, rpmRing: Boolean, rpmFull: Boolean): ByteArray =
+        byteArrayOf(
+            0x40, style.coerceIn(0, 3).toByte(), tilt.coerceIn(0, 100).toByte(), (if (tiles) 1 else 0).toByte(),
+            ((if (rpmRing) 1 else 0) or (if (rpmFull) 2 else 0)).toByte()
+        )
 
     fun pose(p: LatLon, hdgDeg: Double, spdMps: Double): ByteArray {
         val h = ((((hdgDeg % 360.0) + 360.0) % 360.0) * 10.0).roundToInt() % 3600

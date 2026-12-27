@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var stOff: TextView
     private lateinit var logTv: TextView
 
+    private lateinit var connectBtn: Button
     private var pendingDest: LatLon? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,14 +84,20 @@ class MainActivity : Activity() {
         })
 
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnLp = { LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
         buttons.addView(Button(this).apply {
             text = "Start"
             setOnClickListener { onStartClicked() }
-        })
+        }, btnLp())
         buttons.addView(Button(this).apply {
             text = "Stop"
             setOnClickListener { stopNav() }
-        })
+        }, btnLp())
+        connectBtn = Button(this).apply {
+            text = "Connect"
+            setOnClickListener { onConnectClicked() }
+        }
+        buttons.addView(connectBtn, btnLp())
         col.addView(buttons)
 
         col.addView(label("Display"))
@@ -114,6 +121,8 @@ class MainActivity : Activity() {
         styleGroup.setOnCheckedChangeListener { _, id -> prefs.edit().putInt("style", id - 100).apply() }
         col.addView(styleGroup)
         col.addView(option("Background tiles (parks, water, buildings)", "tiles"))
+        col.addView(option("RPM ring on the map (RPM is read by the display itself)", "rpmRing"))
+        col.addView(option("Full RPM dial (shows the next turn inside it)", "rpmFull"))
         val tiltLabel = TextView(this).apply { setPadding(0, dp(8), 0, 0) }
         val tiltBar = SeekBar(this).apply {
             max = 100
@@ -224,6 +233,7 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        connectBtn.text = if (DisplayConnection.active && !NavService.running) "Disconnect" else "Connect"
         stBle.text = "ESP32: ${Status.ble}"
         stGps.text = "GPS: ${Status.gps}"
         stRoute.text = "Route: ${Status.route}"
@@ -306,6 +316,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 9) {
+            if (missingPermissions().none { it != Manifest.permission.POST_NOTIFICATIONS }) onConnectClicked()
+            else toast("Bluetooth and Location permission are needed to connect")
+            return
+        }
         if (requestCode != 7) return
         // Notifications are optional; location and Bluetooth are not.
         val blocking = missingPermissions().filter { it != Manifest.permission.POST_NOTIFICATIONS }
@@ -316,8 +331,31 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------------- connect without navigating ----------------
+
+    private fun onConnectClicked() {
+        if (NavService.running) {
+            toast("Navigation is running and already holds the ESP32 connection. Tap Stop first.")
+            return
+        }
+        if (DisplayConnection.active) {
+            DisplayConnection.disconnect()
+            refresh()
+            return
+        }
+        val missing = missingPermissions().filter { it != Manifest.permission.POST_NOTIFICATIONS }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), 9)
+            return
+        }
+        DisplayConnection.connect(this)
+        toast("Connecting to the ESP32. Switch RPM modes below.")
+        refresh()
+    }
+
     private fun launchService() {
         val d = pendingDest ?: return
+        DisplayConnection.disconnect()      // the service opens its own connection; the display takes only one phone
         stopWarmup()                // the service takes over the GPS
         val lmgr = getSystemService(LOCATION_SERVICE) as LocationManager
         if (!lmgr.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
