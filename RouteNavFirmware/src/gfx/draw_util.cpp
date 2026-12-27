@@ -43,6 +43,26 @@ void textCentered(const char *s, int cx, int y, int size, uint16_t col) {
   gfx->print(s);
 }
 
+void fillRingBand(int rIn, int rOut, uint16_t col) {
+  const int N = 72;                                    // 5 degree pieces
+  static float sn[N + 1], cs[N + 1];
+  static bool ready = false;
+  if (!ready) {
+    for (int i = 0; i <= N; i++) { sn[i] = sinf(i * (2 * 3.14159265f / N)); cs[i] = cosf(i * (2 * 3.14159265f / N)); }
+    ready = true;
+  }
+  float ro = rOut + 0.5f, ri = rIn - 0.5f;
+  for (int i = 0; i < N; i++) {
+    int ox0 = 120 + (int)lroundf(ro * sn[i]),     oy0 = 120 - (int)lroundf(ro * cs[i]);
+    int ix0 = 120 + (int)lroundf(ri * sn[i]),     iy0 = 120 - (int)lroundf(ri * cs[i]);
+    int ox1 = 120 + (int)lroundf(ro * sn[i + 1]), oy1 = 120 - (int)lroundf(ro * cs[i + 1]);
+    int ix1 = 120 + (int)lroundf(ri * sn[i + 1]), iy1 = 120 - (int)lroundf(ri * cs[i + 1]);
+    gfx->fillTriangle(ox0, oy0, ix0, iy0, ox1, oy1, col);
+    gfx->fillTriangle(ix0, iy0, ix1, iy1, ox1, oy1, col);
+  }
+  for (int r = rIn; r <= rOut; r++) gfx->drawCircle(120, 120, r, col);   // closes any one-pixel seams
+}
+
 void fillArc(int cx, int cy, int rIn, int rOut, float a0, float a1, uint16_t col) {
   if (a1 <= a0) return;
   int steps = (int)((a1 - a0) / 4.0f) + 1;            // a segment every ~4 degrees

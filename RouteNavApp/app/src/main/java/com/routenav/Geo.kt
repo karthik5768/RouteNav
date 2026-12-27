@@ -18,14 +18,14 @@ object Geo {
         val dLat = Math.toRadians(b.lat - a.lat)
         val dLon = Math.toRadians(b.lon - a.lon)
         val h = sin(dLat / 2).pow(2) +
-            cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sin(dLon / 2).pow(2)
+                cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sin(dLon / 2).pow(2)
         return 2 * R * asin(sqrt(h))
     }
 
     fun bearing(a: LatLon, b: LatLon): Double {
         val y = sin(Math.toRadians(b.lon - a.lon)) * cos(Math.toRadians(b.lat))
         val x = cos(Math.toRadians(a.lat)) * sin(Math.toRadians(b.lat)) -
-            sin(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * cos(Math.toRadians(b.lon - a.lon))
+                sin(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * cos(Math.toRadians(b.lon - a.lon))
         return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
     }
 
@@ -55,8 +55,8 @@ object Geo {
         return hypot(px - (ax + t * dx), py - (ay + t * dy))
     }
 
-    /** Ramer-Douglas-Peucker line simplification (no recursion, so long routes are safe). */
-    fun simplify(points: List<LatLon>, tol: Double): List<LatLon> {
+    /** Ramer-Douglas-Peucker line simplification (no recursion, so long routes are safe). Points with force[i] are always kept. */
+    fun simplify(points: List<LatLon>, tol: Double, force: BooleanArray? = null): List<LatLon> {
         val n = points.size
         if (n < 3) return points
         val ref = points[0]
@@ -67,7 +67,14 @@ object Geo {
         keep[0] = true
         keep[n - 1] = true
         val stack = ArrayList<IntArray>()
-        stack.add(intArrayOf(0, n - 1))
+        var prev = 0
+        for (i in 1 until n) {
+            if (i == n - 1 || (force != null && force[i])) {
+                keep[i] = true
+                stack.add(intArrayOf(prev, i))
+                prev = i
+            }
+        }
         while (stack.isNotEmpty()) {
             val seg = stack.removeAt(stack.size - 1)
             val a = seg[0]
@@ -93,12 +100,54 @@ object Geo {
     }
 
     /** Simplify with a growing tolerance until the route has at most [max] points. */
-    fun simplifyToMax(points: List<LatLon>, max: Int): List<LatLon> {
+    fun simplifyToMax(points: List<LatLon>, max: Int, force: BooleanArray? = null): List<LatLon> {
         var tol = 2.0
-        var out = simplify(points, tol)
+        var out = simplify(points, tol, force)
         while (out.size > max && tol < 1000.0) {
             tol *= 1.5
-            out = simplify(points, tol)
+            out = simplify(points, tol, force)
+        }
+        return out
+    }
+
+    /** Traffic runs shorter than minRunM take the level before them, so the colours do not flicker on and off. */
+    fun smoothLevels(full: List<LatLon>, lv: IntArray, minRunM: Double = 60.0): IntArray {
+        val out = lv.copyOf()
+        var i = 0
+        while (i < out.size) {
+            var j = i
+            var len = 0.0
+            while (j < out.size && out[j] == out[i]) {
+                len += haversine(full[j], full[j + 1])
+                j++
+            }
+            if (i > 0 && len < minRunM) for (k in i until j) out[k] = out[i - 1]
+            i = j
+        }
+        return out
+    }
+
+    /** Points where the traffic level changes: the simplifier must keep them. */
+    fun changePoints(lv: IntArray, pointCount: Int): BooleanArray {
+        val f = BooleanArray(pointCount)
+        for (i in 1 until lv.size) if (lv[i] != lv[i - 1]) f[i] = true
+        return f
+    }
+
+    /** Traffic level of each segment of the simplified route (the worst level among the original segments it covers). */
+    fun segmentLevels(full: List<LatLon>, sent: List<LatLon>, lv: IntArray): ByteArray {
+        val out = ByteArray(maxOf(0, sent.size - 1))
+        if (lv.size != full.size - 1) return out
+        var a = 0
+        for (k in 0 until sent.size - 1) {
+            while (a < full.size && full[a] != sent[k]) a++
+            var b = a + 1
+            while (b < full.size && full[b] != sent[k + 1]) b++
+            if (a >= full.size || b >= full.size) return out        // not a subset (should not happen): no colours
+            var m = 0
+            for (i in a until b) if (lv[i] > m) m = lv[i]
+            out[k] = m.toByte()
+            a = b
         }
         return out
     }

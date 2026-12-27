@@ -56,21 +56,16 @@ static void drawDial() {
 
 // Next turn: a rounded panel in the open bottom wedge of the dial.
 static void drawTurnPanel(uint32_t now, const Nav &nav) {
-  const int x = 66, y = 184, w = 108, h = 28;
+  const int x = 58, y = 184, w = 124, h = 32;
   gfx->fillRoundRect(x, y, w, h, 10, COL_PLATE);
   gfx->drawRoundRect(x, y, w, h, 10, COL_RING);
   if (navIsFresh(nav, now)) {
-    char b[16];
-    formatDistance(b, sizeof(b), nav.dist, true);
-    drawManeuver(x + 20, y + 15, nav.type, 7, COL_ICON);
-    gfx->setTextSize(2);
-    gfx->setTextColor(COL_TEXT);
-    gfx->setCursor(x + 42, y + 6);
-    gfx->print(b);
-    if (nav.name[0]) textCentered(nav.name, 120, y + h + 4, 1, COL_DIAL_DIM);
+    drawManeuver(x + 19, y + 17, nav.type, 7, COL_ICON);
+    drawDistance(x + 40, y + 4, nav.dist, 3, 2, COL_TEXT);
+    if (nav.name[0]) textCentered(nav.name, 120, y + h + 3, 1, COL_DIAL_DIM);
   } else {
-    textCentered("NO ROUTE", 120, y + 6, 1, COL_DIM);
-    textCentered(bleConnected ? "set a destination" : "waiting for phone", 120, y + 16, 1,
+    textCentered("NO ROUTE", 120, y + 8, 1, COL_DIM);
+    textCentered(bleConnected ? "set a destination" : "waiting for phone", 120, y + 18, 1,
                  bleConnected ? COL_OK : COL_DIM);
   }
 }

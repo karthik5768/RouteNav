@@ -7,17 +7,18 @@ import org.json.JSONObject
 
 class Step(val type: String, val modifier: String, val name: String, val loc: LatLon)
 
-class RouteData(val full: List<LatLon>, val steps: List<Step>)
+/** cong[i] = traffic level of the segment full[i] -> full[i+1]: 0 unknown, 1 low, 2 moderate, 3 heavy, 4 severe (empty if not available). */
+class RouteData(val full: List<LatLon>, val steps: List<Step>, val cong: IntArray = IntArray(0))
 
 /** Talks to the Mapbox Directions API. Swap this file to use another routing provider. */
 object Router {
     /** Blocking call: run it on a background thread. */
     fun fetch(from: LatLon, to: LatLon, token: String): RouteData {
         if (token.isBlank()) throw IllegalStateException("no Mapbox token")
-        val url = "https://api.mapbox.com/directions/v5/mapbox/driving/" +
-            "${from.lon},${from.lat};${to.lon},${to.lat}" +
-            "?geometries=geojson&overview=full&steps=true&access_token=" +
-            URLEncoder.encode(token, "UTF-8")
+        val url = "https://api.mapbox.com/directions/v5/mapbox/driving-traffic/" +
+                "${from.lon},${from.lat};${to.lon},${to.lat}" +
+                "?geometries=geojson&overview=full&steps=true&annotations=congestion&access_token=" +
+                URLEncoder.encode(token, "UTF-8")
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 10000
         conn.readTimeout = 20000
@@ -61,6 +62,23 @@ object Router {
                 )
             }
         }
-        return RouteData(full, steps)
+
+        // Traffic: one word per segment of the route line ("low", "moderate", "heavy", "severe", "unknown").
+        val cong = ArrayList<Int>()
+        for (l in 0 until legs.length()) {
+            val arr = legs.getJSONObject(l).optJSONObject("annotation")?.optJSONArray("congestion") ?: continue
+            for (i in 0 until arr.length()) {
+                cong.add(
+                    when (arr.optString(i)) {
+                        "low" -> 1
+                        "moderate" -> 2
+                        "heavy" -> 3
+                        "severe" -> 4
+                        else -> 0
+                    }
+                )
+            }
+        }
+        return RouteData(full, steps, if (cong.size == full.size - 1) cong.toIntArray() else IntArray(0))
     }
 }

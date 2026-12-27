@@ -88,7 +88,7 @@ class BleLink(
     }
 
     /** Uploads a whole route, replacing anything queued. Chunk size follows the negotiated MTU. */
-    fun sendRoute(points: List<LatLon>) {
+    fun sendRoute(points: List<LatLon>, traffic: ByteArray? = null) {
         handler.post {
             if (!ready) return@post
             queue.clear()
@@ -99,6 +99,15 @@ class BleLink(
                 val n = minOf(per, points.size - i)
                 queue.addLast(Item(Pack.routeChunk(i, points.subList(i, i + n)), true))
                 i += n
+            }
+            if (traffic != null && traffic.any { it.toInt() != 0 }) {
+                val tper = (mtu - 3 - 3).coerceIn(1, 200)
+                var t = 0
+                while (t < traffic.size) {
+                    val n = minOf(tper, traffic.size - t)
+                    queue.addLast(Item(Pack.traffic(t, traffic, t, n), true))
+                    t += n
+                }
             }
             queue.addLast(Item(Pack.routeEnd(), true))
             bulkCount = queue.size

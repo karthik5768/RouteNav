@@ -11,11 +11,28 @@ bool navIsFresh(const Nav &n, uint32_t now) {
   return n.valid && (isDemoMode() || now - n.t < 6000);
 }
 
-void formatDistance(char *buf, size_t n, uint16_t m, bool compact) {
-  if (m < 1000)            snprintf(buf, n, compact ? "%u m" : "%u m", (unsigned)m);
-  else if (!compact)       snprintf(buf, n, "%.1f km", m / 1000.0f);
-  else if (m < 10000)      snprintf(buf, n, "%u.%ukm", (unsigned)(m / 1000), (unsigned)((m % 1000) / 100));
-  else                     snprintf(buf, n, "%ukm", (unsigned)(m / 1000));
+int drawDistance(int x, int y, uint16_t m, int numSize, int unitSize, uint16_t col) {
+  char num[8];
+  const char *unit;
+  if (m < 1000)       { snprintf(num, sizeof(num), "%u", (unsigned)m); unit = "m"; }
+  else if (m < 10000) { snprintf(num, sizeof(num), "%u.%u", (unsigned)(m / 1000), (unsigned)((m % 1000) / 100)); unit = "km"; }
+  else                { snprintf(num, sizeof(num), "%u", (unsigned)(m / 1000)); unit = "km"; }
+  int nw = (int)strlen(num) * 6 * numSize;
+  gfx->setTextSize(numSize);
+  gfx->setTextColor(col);
+  for (int dx = 0; dx <= 1; dx++) {              // drawn twice, 1 px apart: fake bold
+    gfx->setCursor(x + dx, y);
+    gfx->print(num);
+  }
+  int uh = 8 * unitSize, nh = 8 * numSize;
+  int ux = x + nw + 4;
+  gfx->setTextSize(unitSize);
+  gfx->setTextColor(col);
+  for (int dx = 0; dx <= 1; dx++) {
+    gfx->setCursor(ux + dx, y + nh - uh);          // unit sits on the same baseline as the number
+    gfx->print(unit);
+  }
+  return nw + 4 + (int)strlen(unit) * 6 * unitSize + 1;
 }
 
 int statusLineY() { return (gSet.rpmRing && RPM_ENABLED) ? 228 : 220; }
@@ -35,14 +52,9 @@ void drawWaiting(float rpm) {
 }
 
 void drawNextTurn(const Nav &n) {
-  char buf[16];
-  formatDistance(buf, sizeof(buf), n.dist, false);
-  gfx->fillRoundRect(54, 14, 132, 50, 14, COL_PLATE);
-  drawManeuver(78, 41, n.type, 10, COL_ICON);
-  gfx->setTextSize(2);
-  gfx->setTextColor(COL_TEXT);
-  gfx->setCursor(104, 31);
-  gfx->print(buf);
+  gfx->fillRoundRect(46, 12, 148, 54, 16, COL_PLATE);
+  drawManeuver(70, 40, n.type, 10, COL_ICON);
+  drawDistance(96, 26, n.dist, 3, 2, COL_TEXT);
 }
 
 void drawStreetName(const Nav &n) {

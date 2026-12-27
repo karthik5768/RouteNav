@@ -26,6 +26,14 @@ object Pack {
 
     fun routeEnd(): ByteArray = byteArrayOf(0x03)
 
+    /** Traffic levels for route segments start..start+n-1 (0 none, 1 low, 2 moderate, 3 heavy, 4 severe). */
+    fun traffic(start: Int, lv: ByteArray, from: Int, n: Int): ByteArray {
+        val b = buf(3 + n)
+        b.put(0x04.toByte()).putShort(start.toShort())
+        b.put(lv, from, n)
+        return b.array()
+    }
+
     fun clear(): ByteArray = byteArrayOf(0x20)
 
     /**

@@ -127,8 +127,9 @@ void renderMapFrame(uint32_t now, const Pose &p, const Nav &n, float rpm) {
     float x0 = sx[k], y0 = sy[k], x1 = sx[k + 1], y1 = sy[k + 1];
     if (!clipLine(x0, y0, x1, y1)) continue;
     float wr = wScale(ROUTE_W * 0.5f * (sw[k] + sw[k + 1]));
-    thickLine(x0, y0, x1, y1, wr, COL_ROUTE);
-    gfx->fillCircle((int)x1, (int)y1, (int)(wr / 2), COL_ROUTE);
+    uint16_t rc = trafficColor(aCong[i0 + k]);       // normal route colour, or orange / red / dark red in traffic
+    thickLine(x0, y0, x1, y1, wr, rc);
+    gfx->fillCircle((int)x1, (int)y1, (int)(wr / 2), rc);
   }
   if (i1 == aCount - 1) {                      // destination marker
     int dr = (int)(8 * sw[m - 1] + 0.5f); if (dr < 3) dr = 3;

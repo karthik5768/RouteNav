@@ -23,6 +23,13 @@ void buildDemoRoute() {
   }
   aCount = (uint16_t)cnt;
   routeHint = 0;
+  for (int i = 0; i < cnt; i++) {                         // fake traffic so the colours can be checked without a phone
+    uint8_t lv = 1;
+    if (i >= 30 && i < 48) lv = 2;
+    else if (i >= 60 && i < 85) lv = 3;
+    else if (i >= 95 && i < 105) lv = 4;
+    aCong[i] = lv;
+  }
 }
 
 void demoTick(uint32_t now) {

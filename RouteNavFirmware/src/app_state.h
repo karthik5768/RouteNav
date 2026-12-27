@@ -28,6 +28,7 @@ void getSnapshot(Pose &p, Nav &n);
 // Route: active (drawn) and staging (filled over BLE).
 extern int32_t aLat[MAX_PTS], aLon[MAX_PTS], sLat[MAX_PTS], sLon[MAX_PTS];
 extern uint16_t aCount, sCount;
+extern uint8_t  aCong[MAX_PTS], sCong[MAX_PTS];   // traffic level of the segment starting at each route point (0 none/unknown, 1 low, 2 moderate, 3 heavy, 4 severe)
 extern int routeHint;                          // where we last were along the route (search start)
 
 // Background roads: points are decimetres east/north of the set's origin.

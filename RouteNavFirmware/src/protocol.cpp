@@ -10,6 +10,7 @@ void handlePacket(const uint8_t *d, size_t n) {
   switch (d[0]) {
     case 0x01:                                  // begin route
       sCount = 0;
+      memset(sCong, 0, sizeof(sCong));          // traffic data (0x04) arrives after the points
       portENTER_CRITICAL(&stateMux); gPose.valid = false; portEXIT_CRITICAL(&stateMux);
       break;
     case 0x02: {                                // route chunk
@@ -22,6 +23,16 @@ void handlePacket(const uint8_t *d, size_t n) {
         sLat[idx] = rd32(d + 3 + 8 * i);
         sLon[idx] = rd32(d + 7 + 8 * i);
         if (idx + 1 > sCount) sCount = (uint16_t)(idx + 1);
+      }
+      break;
+    }
+    case 0x04: {                                // traffic levels: start:u16 {level:u8}*, one per segment
+      if (n < 3) break;
+      uint16_t start = rd16(d + 1);
+      for (size_t i = 0; i + 3 < n; i++) {
+        uint32_t idx = (uint32_t)start + i;
+        if (idx >= MAX_PTS) break;
+        sCong[idx] = d[3 + i] > 4 ? 4 : d[3 + i];
       }
       break;
     }

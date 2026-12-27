@@ -10,6 +10,7 @@ Nav  gNav  = {};
 
 int32_t aLat[MAX_PTS], aLon[MAX_PTS], sLat[MAX_PTS], sLon[MAX_PTS];
 uint16_t aCount = 0, sCount = 0;
+uint8_t  aCong[MAX_PTS], sCong[MAX_PTS];
 int routeHint = 0;
 
 int16_t  rdX[MAX_ROAD_PTS], rdY[MAX_ROAD_PTS];
@@ -50,12 +51,13 @@ void applyPendingUpdates() {
     gSet.rpmFull = (settingsRpm & 2) != 0;
     applyTheme(gSet.theme);
   }
-  if (clearPending) { clearPending = false; aCount = 0; routeHint = 0; }
+  if (clearPending) { clearPending = false; aCount = 0; routeHint = 0; memset(aCong, 0, sizeof(aCong)); }
   if (swapPending) {
     swapPending = false;
     uint16_t cnt = sCount;
     memcpy(aLat, sLat, cnt * sizeof(int32_t));
     memcpy(aLon, sLon, cnt * sizeof(int32_t));
+    memcpy(aCong, sCong, cnt);
     aCount = cnt;
     routeHint = 0;
   }

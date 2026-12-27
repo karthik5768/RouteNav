@@ -56,7 +56,8 @@ class NavService : Service(), LocationListener {
         val cum: DoubleArray,
         val steps: List<Step>,
         val stepIdx: IntArray,
-        val sent: List<LatLon>
+        val sent: List<LatLon>,
+        val cong: ByteArray
     ) {
         var last = 0
     }
@@ -88,6 +89,7 @@ class NavService : Service(), LocationListener {
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             "style", "tiltLevel", "rpmRing", "rpmFull" -> sendSettings()
+            "traffic" -> sendActiveRoute()                  // colours on or off: send the route again
             "tiles" -> {
                 sendSettings()
                 roadCenter = null                 // send (or stop sending) the parks, water and buildings
@@ -140,7 +142,7 @@ class NavService : Service(), LocationListener {
                 {
                     roadCenter = null            // the display may have restarted, so send the roads again
                     sendSettings()
-                    route?.let { ble?.sendRoute(it.sent) }
+                    sendActiveRoute()
                 }
             )
             prefs = getSharedPreferences("routenav", MODE_PRIVATE).also {
@@ -354,6 +356,13 @@ class NavService : Service(), LocationListener {
         return best
     }
 
+    /** Uploads the route, with traffic colours if the option is on. */
+    private fun sendActiveRoute() {
+        val r = route ?: return
+        val on = prefs?.getBoolean("traffic", true) ?: true
+        ble?.sendRoute(r.sent, if (on) r.cong else null)
+    }
+
     private fun sendSettings() {
         val p = prefs ?: return
         ble?.sendControl(Pack.settings(
@@ -461,12 +470,16 @@ class NavService : Service(), LocationListener {
             from = bi
         }
 
-        val sent = Geo.simplifyToMax(full, MAX_SENT_POINTS)
-        route = ActiveRoute(full, cum, rd.steps, stepIdx, sent)
+        // Keep every point where the traffic level changes, so a jam is drawn only where it really is.
+        val lv = if (rd.cong.size == full.size - 1) Geo.smoothLevels(full, rd.cong) else IntArray(0)
+        var sent = Geo.simplifyToMax(full, MAX_SENT_POINTS, if (lv.isEmpty()) null else Geo.changePoints(lv, full.size))
+        if (sent.size > MAX_SENT_POINTS) sent = Geo.simplifyToMax(full, MAX_SENT_POINTS)   // too many changes: drop the traffic detail
+        val cong = if (lv.isEmpty()) ByteArray(0) else Geo.segmentLevels(full, sent, lv)
+        route = ActiveRoute(full, cum, rd.steps, stepIdx, sent, cong)
         offCount = 0
         Status.route = "${full.size} points (${sent.size} sent), ${(cum[cum.size - 1] / 1000.0).let { "%.1f".format(Locale.US, it) }} km"
         Status.log("route ready: ${rd.steps.size} steps")
-        ble?.sendRoute(sent)
+        sendActiveRoute()
         Status.changed()
     }
 

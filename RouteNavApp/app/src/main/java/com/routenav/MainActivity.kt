@@ -9,7 +9,11 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -34,6 +38,12 @@ class MainActivity : Activity() {
     private lateinit var logTv: TextView
 
     private lateinit var connectBtn: Button
+    private lateinit var suggestBox: LinearLayout
+    private val ui = Handler(Looper.getMainLooper())
+    private var searchSeq = 0                 // drops answers that arrive after you typed something newer
+    private var searchRunnable: Runnable? = null
+    private var chosen: Place? = null         // the suggestion you tapped (its coordinates are used on Start)
+    private var settingText = false           // true while the app itself fills the box
     private var pendingDest: LatLon? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,13 +80,24 @@ class MainActivity : Activity() {
         }
         col.addView(tokenEt)
 
-        col.addView(label("Destination: latitude, longitude, or a Google Maps link"))
+        col.addView(label("Destination: search a place, or paste coordinates / a Google Maps link"))
         destEt = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setText(prefs.getString("dest", ""))
-            hint = "18.5204, 73.8567"
+            hint = "Search, e.g. Shaniwar Wada Pune"
         }
         col.addView(destEt)
+        suggestBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(suggestBox)
+        destEt.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (settingText) return
+                chosen = null
+                scheduleSearch(s?.toString() ?: "")
+            }
+        })
         col.addView(TextView(this).apply {
             text = "Tip: in Google Maps open a place, tap Share, and choose RouteNav."
             textSize = 12f
@@ -101,10 +122,10 @@ class MainActivity : Activity() {
         col.addView(buttons)
 
         col.addView(label("Display"))
-        fun option(title: String, key: String): Switch = Switch(this).apply {
+        fun option(title: String, key: String, def: Boolean = false): Switch = Switch(this).apply {
             text = title
             textSize = 15f
-            isChecked = prefs.getBoolean(key, false)
+            isChecked = prefs.getBoolean(key, def)
             setPadding(0, dp(6), 0, dp(6))
             // The running service watches these settings and sends the change to the display straight away.
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(key, on).apply() }
@@ -121,6 +142,7 @@ class MainActivity : Activity() {
         styleGroup.setOnCheckedChangeListener { _, id -> prefs.edit().putInt("style", id - 100).apply() }
         col.addView(styleGroup)
         col.addView(option("Background tiles (parks, water, buildings)", "tiles"))
+        col.addView(option("Traffic colours on the route", "traffic", true))
         col.addView(option("RPM ring on the map (RPM is read by the display itself)", "rpmRing"))
         col.addView(option("Full RPM dial (shows the next turn inside it)", "rpmFull"))
         val tiltLabel = TextView(this).apply { setPadding(0, dp(8), 0, 0) }
@@ -260,6 +282,77 @@ class MainActivity : Activity() {
         toast("Destination filled in. Tap Start.")
     }
 
+    // ---------------- destination search ----------------
+
+    private fun lastKnownPosition(): LatLon? {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+        val m = getSystemService(LOCATION_SERVICE) as LocationManager
+        var best: Location? = null
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+            try {
+                val l = m.getLastKnownLocation(p) ?: continue
+                if (best == null || l.time > best.time) best = l
+            } catch (e: Exception) {
+                // provider not available
+            }
+        }
+        return best?.let { LatLon(it.latitude, it.longitude) }
+    }
+
+    private fun clearSuggestions() {
+        suggestBox.removeAllViews()
+    }
+
+    private fun scheduleSearch(text: String) {
+        searchRunnable?.let { ui.removeCallbacks(it) }
+        val q = text.trim()
+        searchSeq++
+        val my = searchSeq
+        // Coordinates, links and very short text are not searched.
+        if (q.length < 3 || q.startsWith("http") || DestParser.parse(q) != null || tokenEt.text.isBlank()) {
+            clearSuggestions()
+            return
+        }
+        val r = Runnable {
+            val token = tokenEt.text.toString().trim()
+            val near = lastKnownPosition()
+            Thread {
+                val res: List<Place> = try {
+                    Geocoder.search(q, token, near)
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                runOnUiThread { if (my == searchSeq) showSuggestions(res) }
+            }.start()
+        }
+        searchRunnable = r
+        ui.postDelayed(r, 300)              // wait for a pause in typing
+    }
+
+    private fun showSuggestions(list: List<Place>) {
+        suggestBox.removeAllViews()
+        val density = resources.displayMetrics.density
+        for (pl in list) {
+            suggestBox.addView(TextView(this).apply {
+                text = if (pl.detail.isBlank()) pl.name else "${pl.name}\n${pl.detail}"
+                textSize = 14f
+                setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
+                setBackgroundColor(0x1F808080)
+                setOnClickListener {
+                    chosen = pl
+                    settingText = true
+                    destEt.setText(pl.label)
+                    destEt.setSelection(destEt.text.length)
+                    settingText = false
+                    searchSeq++                  // ignore any search still in flight
+                    clearSuggestions()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (2 * density).toInt()
+            })
+        }
+    }
+
     // ---------------- start / stop ----------------
 
     private fun onStartClicked() {
@@ -274,15 +367,20 @@ class MainActivity : Activity() {
             .putString("dest", text)
             .apply()
         toast("Reading destination...")
+        val pick = chosen
+        val near = lastKnownPosition()
         Thread {
             val dest: LatLon? = try {
-                DestParser.resolve(text)
+                when {
+                    pick != null && text == pick.label -> pick.loc
+                    else -> DestParser.resolve(text) ?: Geocoder.search(text, token, near, 1).firstOrNull()?.loc   // typed a place name and did not tap a suggestion: take the best match
+                }
             } catch (e: Exception) {
                 null
             }
             runOnUiThread {
                 if (dest == null) {
-                    toast("Could not find a location in that. Use: latitude, longitude")
+                    toast("Could not find that place. Try another search, or use: latitude, longitude")
                 } else {
                     pendingDest = dest
                     ensurePermissionsThenLaunch()

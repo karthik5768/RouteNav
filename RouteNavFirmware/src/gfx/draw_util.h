@@ -26,5 +26,9 @@ void thickLine(float x0, float y0, float x1, float y1, float w, uint16_t col);
 // Text centred on cx. y is the top of the text. size 1 = 6x8 px per character.
 void textCentered(const char *s, int cx, int y, int size, uint16_t col);
 
+// A solid ring band covering radii rIn..rOut inclusive (centre 120,120), no gaps.
+// (Plain drawCircle at each radius leaves pixel holes, so this fills the band with triangles.)
+void fillRingBand(int rIn, int rOut, uint16_t col);
+
 // A band of a ring between radii rIn and rOut, from angle a0 to a1 (degrees clockwise from straight up).
 void fillArc(int cx, int cy, int rIn, int rOut, float a0, float a1, uint16_t col);
