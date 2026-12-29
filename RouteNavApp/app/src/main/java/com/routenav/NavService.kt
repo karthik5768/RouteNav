@@ -45,6 +45,10 @@ class NavService : Service(), LocationListener {
         private const val OFF_ROUTE_FIXES = 4       // in a row, at about one fix per second
         private const val REROUTE_MIN_MS = 15000L   // never ask for a new route more often than this
         private const val ARRIVE_M = 25.0
+        private const val NEAR_DEST_M = 80.0            // close to the destination and standing still also counts as arrived
+        private const val NEAR_STILL_MS = 15000L
+        private const val LINK_LOST_STOP_MS = 60000L    // the ESP32 was connected, then vanished (switched off): stop after this long
+        private const val LINK_NEVER_STOP_MS = 180000L  // the ESP32 never connected at all: give it longer
         private const val ROAD_REFRESH_M = 100.0    // re-download the background roads after moving this far
 
         @Volatile
@@ -81,6 +85,9 @@ class NavService : Service(), LocationListener {
     private var anchor: LatLon? = null
     private var lastHdg = 0.0
     private var arrived = false
+    private var stillSince = 0L              // since when we have been standing near the destination (elapsed ms)
+    private var everConnected = false        // has the ESP32 been connected during this run
+    private var linkLostAt = 0L              // since when the ESP32 has not been connected (elapsed ms, 0 = connected)
     private var lastGpsFix = 0L              // when the last real GPS fix arrived (elapsed ms)
     private var routeFromCoarse = false      // the current route was planned from an approximate position
     private var roadMap: RoadMap? = null
@@ -100,6 +107,37 @@ class NavService : Service(), LocationListener {
     private var roadsBusy = false
     private var roadCenter: LatLon? = null
     private var roadNextTry = 0L
+
+    /**
+     * Stops navigation when the ESP32 has been gone for a while (for example you arrived and switched it off),
+     * so the app does not keep rerouting and using GPS and data for nothing.
+     */
+    private val linkWatchdog = object : Runnable {
+        override fun run() {
+            val b = ble ?: return
+            val now = SystemClock.elapsedRealtime()
+            if (b.ready) {
+                everConnected = true
+                linkLostAt = 0L
+            } else {
+                if (linkLostAt == 0L) linkLostAt = now
+                val limit = if (everConnected) LINK_LOST_STOP_MS else LINK_NEVER_STOP_MS
+                if (now - linkLostAt >= limit) {
+                    Status.log("ESP32 not connected for ${limit / 1000} s, stopping navigation")
+                    stopSelf()
+                    return
+                }
+            }
+            handler.postDelayed(this, 5000)
+        }
+    }
+
+    private fun markArrived(why: String) {
+        if (arrived) return
+        arrived = true
+        Status.log("arrived ($why)")
+        handler.postDelayed({ stopSelf() }, 20000)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -123,6 +161,7 @@ class NavService : Service(), LocationListener {
         route = null
         fetching = false
         arrived = false
+        stillSince = 0L
         offCount = 0
         lastRouteAttempt = 0L
 
@@ -150,6 +189,9 @@ class NavService : Service(), LocationListener {
             }
             ble?.start()
             startLocation()
+            everConnected = false
+            linkLostAt = 0L
+            handler.postDelayed(linkWatchdog, 5000)
         } else {
             // New destination while already running: send the display a blank route until the new one arrives.
             ble?.sendLive(Pack.clear())
@@ -285,6 +327,24 @@ class NavService : Service(), LocationListener {
         ble?.sendLive(Pack.pose(cur, h, spd))
         maybeRefreshRoads(cur)
 
+        // Arrival by position, even when the route does not end exactly where you stopped (parked beside the pin,
+        // on a side road, or the pin is inside a building): near the destination and standing still.
+        if (!arrived) {
+            val toDest = Geo.haversine(cur, dest)
+            if (toDest < ARRIVE_M) {
+                markArrived("at the destination")
+            } else if (toDest < NEAR_DEST_M && spd < 1.0) {
+                if (stillSince == 0L) stillSince = nowMs
+                else if (nowMs - stillSince >= NEAR_STILL_MS) markArrived("stopped near the destination")
+            } else {
+                stillSince = 0L
+            }
+            if (arrived) {
+                Status.changed()
+                return
+            }
+        }
+
         // The route was planned from an approximate start: plan it again now that the position is accurate.
         if (routeFromCoarse && !fetching && !arrived) {
             Status.log("accurate position found, refreshing the route")
@@ -317,11 +377,7 @@ class NavService : Service(), LocationListener {
         }
 
         val remaining = r.cum[r.cum.size - 1] - along
-        if (remaining < ARRIVE_M && !arrived) {
-            arrived = true
-            Status.log("arrived")
-            handler.postDelayed({ stopSelf() }, 20000)
-        }
+        if (remaining < ARRIVE_M) markArrived("end of route")
         Status.changed()
     }
 

@@ -32,3 +32,16 @@ The ESP32 sketch (`routenav_esp32c3.ino`) does not change: the app sends the sam
 ## Tuning (top of `NavService.kt`)
 
 `OFF_ROUTE_M`, `OFF_ROUTE_FIXES`, `REROUTE_MIN_MS`, `MAX_SENT_POINTS`.
+
+## APIs:
+- Mapbox Directions API for routes
+- Mapbox Vector Tiles API for background tiles
+- Mapbox Temporary Geocoding API for destination input
+
+## Auto disconnect
+- Scans every 5 seconds for a connection to the ESP32. If no ping is recieved for 60 seconds, the service stops.
+- If the ESP32 was never connected in the first place, wait till 3 minutes
+
+## Arrived at destination
+- Arrived when in a 25m radius of the destination
+- Or, when in 80m radius of destination and stood still for 15 seconds

@@ -54,6 +54,7 @@ class BleLink(
     private var writing = false
     private var writeToken = 0
 
+    @Volatile
     var ready = false
         private set
 
