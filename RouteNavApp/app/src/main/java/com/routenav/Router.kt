@@ -8,7 +8,7 @@ import org.json.JSONObject
 class Step(val type: String, val modifier: String, val name: String, val loc: LatLon)
 
 /** cong[i] = traffic level of the segment full[i] -> full[i+1]: 0 unknown, 1 low, 2 moderate, 3 heavy, 4 severe (empty if not available). */
-class RouteData(val full: List<LatLon>, val steps: List<Step>, val cong: IntArray = IntArray(0))
+class RouteData(val full: List<LatLon>, val steps: List<Step>, val cong: IntArray = IntArray(0), val info: String = "")
 
 /** Talks to the Mapbox Directions API. Swap this file to use another routing provider. */
 object Router {
@@ -65,8 +65,10 @@ object Router {
 
         // Traffic: one word per segment of the route line ("low", "moderate", "heavy", "severe", "unknown").
         val cong = ArrayList<Int>()
+        var hadAnnotation = false
         for (l in 0 until legs.length()) {
             val arr = legs.getJSONObject(l).optJSONObject("annotation")?.optJSONArray("congestion") ?: continue
+            hadAnnotation = true
             for (i in 0 until arr.length()) {
                 cong.add(
                     when (arr.optString(i)) {
@@ -79,6 +81,11 @@ object Router {
                 )
             }
         }
-        return RouteData(full, steps, if (cong.size == full.size - 1) cong.toIntArray() else IntArray(0))
+        val counts = IntArray(5)
+        for (c in cong) counts[c]++
+        val info = if (!hadAnnotation) "traffic: the reply has no congestion data"
+        else "traffic: ${cong.size} values for ${full.size - 1} segments; low ${counts[1]}, moderate ${counts[2]}, " +
+                "heavy ${counts[3]}, severe ${counts[4]}, unknown ${counts[0]}"
+        return RouteData(full, steps, if (cong.size == full.size - 1) cong.toIntArray() else IntArray(0), info)
     }
 }

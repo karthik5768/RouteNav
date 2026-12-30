@@ -535,6 +535,8 @@ class NavService : Service(), LocationListener {
         offCount = 0
         Status.route = "${full.size} points (${sent.size} sent), ${(cum[cum.size - 1] / 1000.0).let { "%.1f".format(Locale.US, it) }} km"
         Status.log("route ready: ${rd.steps.size} steps")
+        Status.log(rd.info)
+        Status.log("traffic sent to the display: ${cong.count { it.toInt() >= 2 }} jam segments (${if (prefs?.getBoolean("traffic", true) ?: true) "switch on" else "switch OFF"})")
         sendActiveRoute()
         Status.changed()
     }
