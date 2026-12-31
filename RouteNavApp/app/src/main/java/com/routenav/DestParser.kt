@@ -14,6 +14,7 @@ object DestParser {
         Regex("[?&](?:q|ll|query|destination)=($NUM),\\s*($NUM)"),
         Regex("@($NUM),($NUM)"),
         Regex("geo:($NUM),($NUM)"),
+        Regex("[?&;]center=($NUM),\\s*($NUM)"),
         Regex("^\\s*($NUM)\\s*[,\\s]\\s*($NUM)\\s*$")
     )
 
@@ -34,31 +35,79 @@ object DestParser {
         return null
     }
 
+    private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+
+    /** What a shared text turned into: coordinates if found, and a place name to search for if not. */
+    class Resolved(val loc: LatLon?, val name: String?)
+
+    /** The place name in shared text: the first line before the link ("Shaniwar Wada"), or the name inside a Google Maps link. */
+    fun guessName(text: String): String? {
+        val noUrls = text.replace(Regex("https?://\\S+"), "\n")
+        val line = noUrls.lines().map { it.trim() }.firstOrNull { it.length >= 3 }
+        if (line != null) return line
+        for (u in Regex("https?://\\S+").findAll(text).map { it.value }) {
+            val dec = try { URLDecoder.decode(u, "UTF-8") } catch (e: Exception) { u }
+            Regex("/maps/place/([^/@?]+)").find(dec)?.groupValues?.get(1)?.let {
+                val n = it.replace('+', ' ').trim()
+                if (n.length >= 3) return n
+            }
+            Regex("[?&]q=([^&]+)").find(dec)?.groupValues?.get(1)?.let {
+                val n = it.replace('+', ' ').trim()
+                if (n.length >= 3 && parse(n) == null) return n
+            }
+        }
+        return null
+    }
+
     /**
-     * Like [parse], but also follows short links (for example from Google Maps' Share button).
+     * Like [parse], but also follows short links (for example from Google Maps' Share button)
+     * and, if the final page shows no coordinates in its address, looks inside the page itself.
      * Blocking: run it on a background thread.
      */
-    fun resolve(text: String): LatLon? {
+    fun resolveFull(text: String): Resolved {
         val direct = parse(text)
-        if (direct != null) return direct
-        var url = Regex("https?://\\S+").find(text)?.value ?: return null
-        for (hop in 0 until 6) {
+        if (direct != null) return Resolved(direct, null)
+        var name = guessName(text)
+        var url = Regex("https?://\\S+").find(text)?.value?.trimEnd(')', '.', ',') ?: return Resolved(null, name)
+        for (hop in 0 until 8) {
             val c = URL(url).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 8000
             c.readTimeout = 8000
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) RouteNav")
-            val loc: String? = try {
-                c.responseCode
-                c.getHeaderField("Location")
+            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("Accept-Language", "en")
+            var loc: String? = null
+            var body = ""
+            try {
+                val code = c.responseCode
+                if (code in 300..399) {
+                    loc = c.getHeaderField("Location")
+                } else if (code in 200..299) {
+                    body = c.inputStream.bufferedReader().use { r ->
+                        val sb = StringBuilder()
+                        val buf = CharArray(8192)
+                        while (sb.length < 600_000) {
+                            val n = r.read(buf)
+                            if (n < 0) break
+                            sb.append(buf, 0, n)
+                        }
+                        sb.toString()
+                    }
+                }
             } finally {
                 c.disconnect()
             }
-            if (loc == null) return null
+            if (loc == null) {
+                // Final page: look for the pin in its text (the address of the page may have none).
+                parse(body)?.let { return Resolved(it, name) }
+                return Resolved(null, name ?: guessName(url))
+            }
             url = if (loc.startsWith("http")) loc else URL(URL(url), loc).toString()
-            val hit = parse(url)
-            if (hit != null) return hit
+            parse(url)?.let { return Resolved(it, name) }
+            if (name == null) name = guessName(url)
         }
-        return null
+        return Resolved(null, name)
     }
+
+    fun resolve(text: String): LatLon? = resolveFull(text).loc
 }

@@ -1,7 +1,7 @@
 package com.routenav
 
 import android.Manifest
-import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
@@ -25,8 +25,9 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
 
     private lateinit var tokenEt: EditText
     private lateinit var destEt: EditText
@@ -39,6 +40,13 @@ class MainActivity : Activity() {
 
     private lateinit var connectBtn: Button
     private lateinit var suggestBox: LinearLayout
+    private lateinit var routeView: RouteMapView
+    private var pendingName: String = ""
+    private var previewPath: List<LatLon> = emptyList()      // route fetched by "Preview route"
+    private var previewCong: IntArray = IntArray(0)
+    private var previewFrom: LatLon? = null
+    private var previewDest: LatLon? = null
+    private var previewTitle: String = ""
     private val ui = Handler(Looper.getMainLooper())
     private var searchSeq = 0                 // drops answers that arrive after you typed something newer
     private var searchRunnable: Runnable? = null
@@ -120,6 +128,14 @@ class MainActivity : Activity() {
         }
         buttons.addView(connectBtn, btnLp())
         col.addView(buttons)
+        col.addView(Button(this).apply {
+            text = "Preview route on map"
+            setOnClickListener { onPreviewClicked() }
+        })
+        routeView = RouteMapView(this)
+        col.addView(routeView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, (300 * resources.displayMetrics.density).toInt()
+        ).apply { topMargin = (6 * resources.displayMetrics.density).toInt() })
 
         col.addView(label("Display"))
         fun option(title: String, key: String, def: Boolean = false): Switch = Switch(this).apply {
@@ -196,6 +212,21 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        routeView.onHostStart()
+    }
+
+    override fun onStop() {
+        routeView.onHostStop()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        routeView.onHostDestroy()
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         Status.listener = { refresh() }
@@ -262,6 +293,15 @@ class MainActivity : Activity() {
         stNext.text = "Next: ${Status.next}"
         stOff.text = "Off route by: ${Status.off}"
         logTv.text = Status.logText()
+        routeView.setToken(tokenEt.text.toString().trim())
+        val live = Status.mapPath
+        if (NavService.running && live != null) {
+            val km = live.zipWithNext { a, b -> Geo.haversine(a, b) }.sum() / 1000.0
+            routeView.show(live, Status.mapCong, Status.mapPos, Status.mapDest,
+                "${Status.destName.ifBlank { "Destination" }}  %.1f km".format(Locale.US, km))
+        } else {
+            routeView.show(previewPath, previewCong, previewFrom, previewDest, previewTitle)
+        }
     }
 
     private fun toast(msg: String) {
@@ -278,7 +318,11 @@ class MainActivity : Activity() {
             else -> null
         }
         if (text.isNullOrBlank()) return
+        settingText = true                    // do not start a search for a pasted link
         destEt.setText(text.trim())
+        settingText = false
+        chosen = null
+        clearSuggestions()
         toast("Destination filled in. Tap Start.")
     }
 
@@ -370,21 +414,67 @@ class MainActivity : Activity() {
         val pick = chosen
         val near = lastKnownPosition()
         Thread {
-            val dest: LatLon? = try {
-                when {
-                    pick != null && text == pick.label -> pick.loc
-                    else -> DestParser.resolve(text) ?: Geocoder.search(text, token, near, 1).firstOrNull()?.loc   // typed a place name and did not tap a suggestion: take the best match
-                }
+            val r: Pair<LatLon, String?>? = try {
+                resolveDestination(token, text, pick, near)
             } catch (e: Exception) {
                 null
             }
             runOnUiThread {
-                if (dest == null) {
+                if (r == null) {
                     toast("Could not find that place. Try another search, or use: latitude, longitude")
                 } else {
-                    pendingDest = dest
+                    pendingDest = r.first
+                    pendingName = r.second ?: ""
                     ensurePermissionsThenLaunch()
                 }
+            }
+        }.start()
+    }
+
+    /** Blocking: coordinates plus a place name if known (a picked suggestion, a shared link, or a name search). */
+    private fun resolveDestination(token: String, text: String, pick: Place?, near: LatLon?): Pair<LatLon, String?>? {
+        if (pick != null && text == pick.label) return Pair(pick.loc, pick.label)
+        val r = DestParser.resolveFull(text)                      // coordinates, or a shared / short Google Maps link
+        if (r.loc != null) return Pair(r.loc, r.name)
+        // No coordinates found: search for the place by name (typed text, or the name in the shared text), best match.
+        val q = r.name ?: text.takeIf { !it.contains("http") } ?: return null
+        val p = Geocoder.search(q, token, near, 1).firstOrNull() ?: return null
+        return Pair(p.loc, p.label)
+    }
+
+    /** Fetches the route (one Directions request) and draws it in the app, without starting navigation. */
+    private fun onPreviewClicked() {
+        val token = tokenEt.text.toString().trim()
+        val text = destEt.text.toString().trim()
+        if (token.isEmpty()) { toast("Enter your Mapbox token first"); return }
+        if (text.isEmpty()) { toast("Enter a destination first"); return }
+        if (NavService.running) { toast("Navigation is running: the map above shows the live route"); return }
+        val pick = chosen
+        val near = lastKnownPosition()
+        if (near == null) { toast("No position yet. Wait for a GPS fix (or open Maps once) and try again"); return }
+        toast("Fetching the route...")
+        Thread {
+            try {
+                val r = resolveDestination(token, text, pick, near)
+                if (r == null) {
+                    runOnUiThread { toast("Could not find that place") }
+                    return@Thread
+                }
+                val rd = Router.fetch(near, r.first, token)
+                val km = rd.full.zipWithNext { a, b -> Geo.haversine(a, b) }.sum() / 1000.0
+                val lv = if (rd.cong.size == rd.full.size - 1) Geo.smoothLevels(rd.full, rd.cong) else IntArray(0)
+                Status.log("preview: ${r.second ?: "(no name)"}  %.1f km".format(Locale.US, km))
+                Status.log(rd.info)
+                runOnUiThread {
+                    previewPath = rd.full
+                    previewCong = lv
+                    previewFrom = near
+                    previewDest = r.first
+                    previewTitle = "${r.second ?: "Destination"}  %.1f km".format(Locale.US, km)
+                    refresh()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Preview failed: ${e.message}") }
             }
         }.start()
     }
@@ -464,6 +554,7 @@ class MainActivity : Activity() {
             .putExtra(NavService.EX_LAT, d.lat)
             .putExtra(NavService.EX_LON, d.lon)
             .putExtra(NavService.EX_TOKEN, tokenEt.text.toString().trim())
+            .putExtra(NavService.EX_NAME, pendingName)
         startForegroundService(i)
         toast("Started. You can leave this screen.")
     }

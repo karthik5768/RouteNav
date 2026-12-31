@@ -29,6 +29,8 @@ android {
     }
 }
 
-// No third-party libraries on purpose: only what Android already provides.
+// The Mapbox Maps SDK draws the route map on the main screen. Everything else is plain Android.
 dependencies {
+    implementation("com.mapbox.maps:android-ndk27:11.37.1")
+    implementation("androidx.activity:activity:1.6.0")
 }

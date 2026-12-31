@@ -36,6 +36,7 @@ class NavService : Service(), LocationListener {
         const val EX_LAT = "lat"
         const val EX_LON = "lon"
         const val EX_TOKEN = "token"
+        const val EX_NAME = "name"
         private const val CHANNEL = "nav"
         private const val NOTIF_ID = 1
 
@@ -154,6 +155,10 @@ class NavService : Service(), LocationListener {
         }
         dest = LatLon(lat, lon)
         token = intent.getStringExtra(EX_TOKEN) ?: ""
+        Status.destName = intent.getStringExtra(EX_NAME) ?: ""
+        Status.mapDest = dest
+        Status.mapPath = null
+        Status.mapPos = null
         roadMap = RoadMap(token)
         roadCenter = null
         roadsBusy = false
@@ -197,7 +202,7 @@ class NavService : Service(), LocationListener {
             ble?.sendLive(Pack.clear())
         }
         Status.route = "waiting for GPS"
-        Status.log("destination ${"%.5f".format(Locale.US, dest.lat)}, ${"%.5f".format(Locale.US, dest.lon)}")
+        Status.log("destination: ${Status.destName.ifBlank { "(no name, coordinates only)" }}  (${"%.5f".format(Locale.US, dest.lat)}, ${"%.5f".format(Locale.US, dest.lon)})")
         return START_NOT_STICKY
     }
 
@@ -325,6 +330,7 @@ class NavService : Service(), LocationListener {
             Locale.US, cur.lat, cur.lon, loc.accuracy.roundToInt(), (spd * 3.6).roundToInt()
         )
         ble?.sendLive(Pack.pose(cur, h, spd))
+        Status.mapPos = cur
         maybeRefreshRoads(cur)
 
         // Arrival by position, even when the route does not end exactly where you stopped (parked beside the pin,
@@ -532,6 +538,8 @@ class NavService : Service(), LocationListener {
         if (sent.size > MAX_SENT_POINTS) sent = Geo.simplifyToMax(full, MAX_SENT_POINTS)   // too many changes: drop the traffic detail
         val cong = if (lv.isEmpty()) ByteArray(0) else Geo.segmentLevels(full, sent, lv)
         route = ActiveRoute(full, cum, rd.steps, stepIdx, sent, cong)
+        Status.mapCong = lv
+        Status.mapPath = full
         offCount = 0
         Status.route = "${full.size} points (${sent.size} sent), ${(cum[cum.size - 1] / 1000.0).let { "%.1f".format(Locale.US, it) }} km"
         Status.log("route ready: ${rd.steps.size} steps")
@@ -560,6 +568,9 @@ class NavService : Service(), LocationListener {
         } catch (e: Exception) {
             // ignore
         }
+        Status.mapPath = null
+        Status.mapPos = null
+        Status.mapDest = null
         Status.route = "-"
         Status.next = "-"
         Status.off = "-"

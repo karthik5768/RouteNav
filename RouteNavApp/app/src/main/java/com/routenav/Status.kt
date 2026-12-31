@@ -12,30 +12,17 @@ object Status {
     @Volatile var next: String = "-"
     @Volatile var off: String = "-"
 
-    // Structured UI fields for the dashboard
-    @Volatile var speedKmh: Int? = null
-    @Volatile var accuracyM: Int? = null
-    @Volatile var coords: String = ""
-    @Volatile var routeKm: Double? = null
-    @Volatile var routeFullPts: Int? = null
-    @Volatile var routeSentPts: Int? = null
-    @Volatile var turnCode: Int? = null
-    @Volatile var turnDistM: Double? = null
-    @Volatile var turnRoad: String = ""
-    @Volatile var offRouteM: Int? = null
-    @Volatile var arrived: Boolean = false
-    @Volatile var sessionCredits: Int = 0
+    // The live route for the map on the main screen (written by the service).
+    @Volatile var destName: String = ""
+    @Volatile var mapPath: List<LatLon>? = null
+    @Volatile var mapCong: IntArray = IntArray(0)
+    @Volatile var mapPos: LatLon? = null
+    @Volatile var mapDest: LatLon? = null
 
     @Volatile var listener: (() -> Unit)? = null
 
     private val lines = ArrayList<String>()
     private val main = Handler(Looper.getMainLooper())
-    private val creditLock = Any()
-
-    fun recordRouteRequest() {
-        synchronized(creditLock) { sessionCredits++ }
-        changed()
-    }
 
     fun log(msg: String) {
         Log.d("RouteNav", msg)
@@ -48,24 +35,6 @@ object Status {
     }
 
     fun logText(): String = synchronized(lines) { lines.joinToString("\n") }
-
-    fun logCount(): Int = synchronized(lines) { lines.size }
-
-    fun latestLog(): String = synchronized(lines) { lines.lastOrNull() ?: "" }
-
-    fun resetTelemetry() {
-        speedKmh = null
-        accuracyM = null
-        coords = ""
-        routeKm = null
-        routeFullPts = null
-        routeSentPts = null
-        turnCode = null
-        turnDistM = null
-        turnRoad = ""
-        offRouteM = null
-        arrived = false
-    }
 
     fun changed() {
         main.post { listener?.invoke() }
